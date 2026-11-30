@@ -2,7 +2,7 @@
 //! scores each against the sentence that was read.
 //!
 //!     cargo run --release -p buttervoice-replay -- replay/recordings replay/sentences.txt [model.gguf ...]
-//!     cargo run --release -p buttervoice-replay -- --suite <set or suite folder> <model.gguf ...>
+//!     cargo run --release -p buttervoice-replay -- --suite <set or suite folder> [--dictionary <words.json>] <model.gguf ...>
 //!     cargo run --release -p buttervoice-replay -- --import <package.zip> <suite folder>
 //!
 //! Each model file is run on this machine. The Grok variants run only when
@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use buttervoice_core::capture::CapturedAudio;
 use buttervoice_core::capture::InputKind;
+use buttervoice_core::dictionary::{Dictionary, Entry};
 use buttervoice_core::language::Language;
 use buttervoice_core::transcription::{Transcript, TranscriptionFailure};
 use buttervoice_grok::{DEFAULT_BASE_URL, FillerWords, GrokTranscriber};
 use buttervoice_local::LocalTranscriber;
+use buttervoice_replay::dictionary::{DictionaryCheck, check_dictionary};
 use buttervoice_replay::fillers::{FillerCheck, check_fillers};
 use buttervoice_replay::recordings::{self, Recording};
 use buttervoice_replay::report::{Report, replay};
@@ -135,16 +137,29 @@ fn run() -> Result<(), String> {
     if args.peek().map(String::as_str) == Some(SCORE_ONE_MODEL) {
         args.next();
         let (Some(folder), Some(model)) = (args.next(), args.next()) else {
-            return Err("usage: buttervoice-replay --score-one-model <folder> <model.gguf>".into());
+            return Err(
+                "usage: buttervoice-replay --score-one-model <folder> <model.gguf> [words.json]"
+                    .into(),
+            );
         };
-        return score_one_model(Path::new(&folder), &model);
+        return score_one_model(Path::new(&folder), &model, args.next().as_deref());
     }
     if args.peek().map(String::as_str) == Some("--suite") {
         args.next();
         let folder = args
             .next()
-            .ok_or("usage: buttervoice-replay --suite <set or suite folder> <model.gguf ...>")?;
-        return run_suite(Path::new(&folder), &args.collect::<Vec<_>>());
+            .ok_or("usage: buttervoice-replay --suite <set or suite folder> [--dictionary <words.json>] <model.gguf ...>")?;
+        let words = if args.peek().map(String::as_str) == Some("--dictionary") {
+            args.next();
+            Some(args.next().ok_or("--dictionary needs a words file")?)
+        } else {
+            None
+        };
+        return run_suite(
+            Path::new(&folder),
+            &args.collect::<Vec<_>>(),
+            words.as_deref(),
+        );
     }
     let (Some(recordings_dir), Some(sentences_file)) = (args.next(), args.next()) else {
         return Err(
@@ -257,7 +272,7 @@ fn run() -> Result<(), String> {
 /// then by language, microphone and speaker where the suite has more than
 /// one, then kind by kind. Only local models: a suite is never sent to a
 /// cloud service by this tool.
-fn run_suite(folder: &Path, models: &[String]) -> Result<(), String> {
+fn run_suite(folder: &Path, models: &[String], words: Option<&str>) -> Result<(), String> {
     buttervoice_local::silence_engine_log();
     let suite = buttervoice_samples::load_suite(folder)
         .map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -298,6 +313,7 @@ fn run_suite(folder: &Path, models: &[String]) -> Result<(), String> {
     for model in models {
         let status = std::process::Command::new(&this_tool)
             .args([SCORE_ONE_MODEL, &folder.display().to_string(), model])
+            .args(words)
             .status()
             .map_err(|error| format!("{model}: {error}"))?;
         if !status.success() {
@@ -310,7 +326,8 @@ fn run_suite(folder: &Path, models: &[String]) -> Result<(), String> {
 
 /// Run by `--suite` once per model: scores that model alone, adding to the
 /// report and printing its rows.
-fn score_one_model(folder: &Path, model: &str) -> Result<(), String> {
+fn score_one_model(folder: &Path, model: &str, words: Option<&str>) -> Result<(), String> {
+    let dictionary = words.map(read_dictionary).transpose()?;
     buttervoice_local::silence_engine_log();
     let suite = buttervoice_samples::load_suite(folder)
         .map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -386,7 +403,11 @@ fn score_one_model(folder: &Path, model: &str) -> Result<(), String> {
     for (kind, summary) in by_kind(&scored) {
         print_summary(name, kind.name(), &summary);
     }
-    print_filler_check(name, &check_fillers(&scored));
+    let filler_check = check_fillers(&scored);
+    print_filler_check(name, &filler_check);
+    if let Some(dictionary) = &dictionary {
+        print_dictionary_check(name, &check_dictionary(&filler_check.after, dictionary));
+    }
     let used = cost::so_far()?;
     let minutes = scored
         .iter()
@@ -442,6 +463,53 @@ fn print_filler_check(model: &str, check: &FillerCheck) {
         println!(
             "{:<24} {:<36} took {:?} from {:?}",
             model, "filler filter", wrong.word, wrong.said
+        );
+    }
+}
+
+/// The same words file the app saves its dictionary as: a list of
+/// `{"term": ..., "heard_as": [...]}`.
+fn read_dictionary(path: &str) -> Result<Dictionary, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    let saved: Vec<serde_json::Value> =
+        serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
+    let entries = saved
+        .iter()
+        .filter_map(|word| {
+            Some(Entry {
+                term: word.get("term")?.as_str()?.to_string(),
+                heard_as: word
+                    .get("heard_as")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|heard| Some(heard.as_str()?.to_string()))
+                    .collect(),
+            })
+        })
+        .collect();
+    Ok(Dictionary::new(entries))
+}
+
+/// After the filler filter, as the app does it: the rows with saved words
+/// written as saved, how often they came out exactly right, and every word
+/// the dictionary wrote that was not said.
+fn print_dictionary_check(model: &str, check: &DictionaryCheck) {
+    print_summary(model, "with dictionary", &summarise(&check.after));
+    let hits = check.saved_words;
+    println!(
+        "{:<24} {:<36} {} said, {} spelled right before, {} after; {} written but not said",
+        model,
+        "dictionary",
+        hits.said,
+        hits.before,
+        hits.after,
+        check.wrongly_written.len()
+    );
+    for wrong in &check.wrongly_written {
+        println!(
+            "{:<24} {:<36} wrote {:?} for {:?} in {:?}",
+            model, "dictionary", wrong.written, wrong.heard, wrong.said
         );
     }
 }
