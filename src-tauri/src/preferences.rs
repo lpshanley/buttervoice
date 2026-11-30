@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
 use buttervoice_core::capture::MicrophoneChoice;
+use buttervoice_core::dictionary::Entry;
 use buttervoice_core::hotkey::HotkeyKey;
 use buttervoice_core::language::Language;
 use buttervoice_core::transcription::Provider;
@@ -29,6 +30,8 @@ pub struct Preferences {
     pub keep_history: bool,
     /// Whether thinking sounds such as "um" are left out of what is typed.
     pub drop_filler_words: bool,
+    /// Words to write the way they were saved, in the order they were added.
+    pub dictionary: Vec<Entry>,
     /// How fast the person types, to work out the time dictating saves.
     pub typing_words_per_minute: u32,
 }
@@ -75,6 +78,7 @@ const LAST_UPDATE_CHECK: &str = "last_update_check";
 const SAMPLE_SPEAKER: &str = "sample_speaker";
 const KEEP_HISTORY: &str = "keep_history";
 const DROP_FILLER_WORDS: &str = "drop_filler_words";
+const DICTIONARY: &str = "dictionary";
 const TYPING_WORDS_PER_MINUTE: &str = "typing_words_per_minute";
 
 /// A commonly quoted average for typing on a keyboard.
@@ -102,6 +106,13 @@ pub fn load(file: &Path) -> Preferences {
         sample_speaker: text(SAMPLE_SPEAKER).map(str::to_string),
         keep_history: switch(KEEP_HISTORY).unwrap_or(true),
         drop_filler_words: switch(DROP_FILLER_WORDS).unwrap_or(true),
+        dictionary: saved
+            .as_ref()
+            .and_then(|preferences| preferences.get(DICTIONARY)?.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(entry_from)
+            .collect(),
         typing_words_per_minute: saved
             .as_ref()
             .and_then(|preferences| preferences.get(TYPING_WORDS_PER_MINUTE)?.as_u64())
@@ -109,6 +120,20 @@ pub fn load(file: &Path) -> Preferences {
             .filter(|speed| *speed > 0)
             .unwrap_or(AVERAGE_TYPING_WORDS_PER_MINUTE),
     }
+}
+
+/// A saved word with no term cannot be written, so it is skipped.
+fn entry_from(saved: &Value) -> Option<Entry> {
+    Some(Entry {
+        term: saved.get("term")?.as_str()?.to_string(),
+        heard_as: saved
+            .get("heard_as")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|heard| Some(heard.as_str()?.to_string()))
+            .collect(),
+    })
 }
 
 pub fn save(file: &Path, preferences: &Preferences) -> std::io::Result<()> {
@@ -127,6 +152,11 @@ pub fn save(file: &Path, preferences: &Preferences) -> std::io::Result<()> {
         SAMPLE_SPEAKER: preferences.sample_speaker,
         KEEP_HISTORY: preferences.keep_history,
         DROP_FILLER_WORDS: preferences.drop_filler_words,
+        DICTIONARY: preferences
+            .dictionary
+            .iter()
+            .map(|entry| json!({ "term": entry.term, "heard_as": entry.heard_as }))
+            .collect::<Vec<_>>(),
         TYPING_WORDS_PER_MINUTE: preferences.typing_words_per_minute,
     });
     std::fs::write(file, saved.to_string())
@@ -157,6 +187,10 @@ mod tests {
             sample_speaker: Some("LPS".to_string()),
             keep_history: false,
             drop_filler_words: false,
+            dictionary: vec![Entry {
+                term: "pnpm".to_string(),
+                heard_as: vec!["p n p m".to_string(), "pmpm".to_string()],
+            }],
             typing_words_per_minute: 65,
         };
 
@@ -185,8 +219,34 @@ mod tests {
                 sample_speaker: None,
                 keep_history: true,
                 drop_filler_words: true,
+                dictionary: Vec::new(),
                 typing_words_per_minute: 40,
             }
+        );
+    }
+
+    #[test]
+    fn a_saved_word_that_cannot_be_read_is_skipped_and_the_rest_are_kept() {
+        let file = a_file_named("dictionary.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"dictionary":[{"term":"Shippo","heard_as":["ship oh"]},{"heard_as":["x"]},7,{"term":"pnpm"}]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            load(&file).dictionary,
+            [
+                Entry {
+                    term: "Shippo".to_string(),
+                    heard_as: vec!["ship oh".to_string()],
+                },
+                Entry {
+                    term: "pnpm".to_string(),
+                    heard_as: Vec::new(),
+                },
+            ]
         );
     }
 
@@ -232,6 +292,7 @@ mod tests {
                 sample_speaker: None,
                 keep_history: true,
                 drop_filler_words: true,
+                dictionary: Vec::new(),
                 typing_words_per_minute: 40,
             }
         );

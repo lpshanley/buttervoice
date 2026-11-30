@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use buttervoice_core::capture::{InputKind, MicrophoneChoice};
+use buttervoice_core::dictionary::{Dictionary, Entry};
 use buttervoice_core::hotkey::HotkeyKey;
 use buttervoice_core::key_dictation::{
     AfterCapture, AfterTranscription, CaptureCommand, DictationStatus, FinishedDictation,
@@ -70,6 +71,10 @@ fn listen_for_the_dictation_key(
     let drops_fillers_now = {
         let preferences = preferences.clone();
         move || preferences.get().drop_filler_words
+    };
+    let dictionary_now = {
+        let preferences = preferences.clone();
+        move || Dictionary::new(preferences.get().dictionary)
     };
     let microphone = microphone::spawn(
         {
@@ -188,6 +193,7 @@ fn listen_for_the_dictation_key(
                         let deadline_before = dictations.second_tap_deadline();
                         dictations.set_purpose(purpose_now());
                         dictations.set_drops_fillers(drops_fillers_now());
+                        dictations.set_dictionary(dictionary_now());
                         let command = match event {
                             TapEvent::Ready { flags, at } => {
                                 tracing::info!("key listener ready");
@@ -879,6 +885,47 @@ fn choose_drop_filler_words(
         .map_err(|error| not_saved(error, &transcribers))
 }
 
+/// A saved word and its heard-as spellings, as the settings window reads
+/// and writes them.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedWord {
+    term: String,
+    heard_as: Vec<String>,
+}
+
+#[tauri::command]
+fn dictionary_setup(preferences: tauri::State<'_, Arc<preferences::Store>>) -> Vec<SavedWord> {
+    preferences
+        .get()
+        .dictionary
+        .into_iter()
+        .map(|entry| SavedWord {
+            term: entry.term,
+            heard_as: entry.heard_as,
+        })
+        .collect()
+}
+
+/// Saves the whole list, cleaned up the way the dictionary reads it.
+#[tauri::command]
+fn choose_dictionary(
+    words: Vec<SavedWord>,
+    preferences: tauri::State<'_, Arc<preferences::Store>>,
+    transcribers: tauri::State<'_, Arc<Transcribers>>,
+) -> Result<(), String> {
+    let entries = words
+        .into_iter()
+        .map(|word| Entry {
+            term: word.term,
+            heard_as: word.heard_as,
+        })
+        .collect();
+    let cleaned = Dictionary::new(entries).entries().to_vec();
+    preferences
+        .change(|saved| saved.dictionary = cleaned)
+        .map_err(|error| not_saved(error, &transcribers))
+}
+
 #[tauri::command]
 fn history_search(
     query: String,
@@ -1213,6 +1260,8 @@ pub fn run() {
             choose_keep_history,
             filler_words_setup,
             choose_drop_filler_words,
+            dictionary_setup,
+            choose_dictionary,
             history_search,
             clear_history,
             usage_days,
