@@ -44,9 +44,9 @@ pub fn entry_for(dictation: &FinishedDictation, at: u64, app: Option<App>) -> Op
         backend: dictation.backend.map(str::to_string),
         app,
         heard: dictation
-            .dropped_fillers
+            .cleaned
             .as_ref()
-            .map(|dropped| dropped.heard.clone()),
+            .map(|cleaned| cleaned.heard.clone()),
     })
 }
 

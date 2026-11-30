@@ -171,9 +171,13 @@ pub fn record_dictation(dictation: &FinishedDictation) {
         transcription_ms = summary.transcription.map(millis),
         transcript_chars = transcript_chars(&dictation.transcription),
         fillers_dropped = dictation
-            .dropped_fillers
+            .cleaned
             .as_ref()
-            .map(|dropped| dropped.count),
+            .map(|cleaned| cleaned.fillers_dropped),
+        words_respelled = dictation
+            .cleaned
+            .as_ref()
+            .map(|cleaned| cleaned.words_respelled),
         typing = typing_outcome(dictation.typing),
         typing_failure = typing_failure(dictation.typing),
         key_up_to_text_typed_ms = summary.key_up_to_text_typed.map(millis),

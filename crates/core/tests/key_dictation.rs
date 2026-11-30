@@ -4,10 +4,10 @@ use buttervoice_core::DictationId;
 use buttervoice_core::capture::{
     AudioFormat, AudioStats, CaptureReport, Captured, CapturedAudio, InputKind,
 };
-use buttervoice_core::fillers::DroppedFillers;
+use buttervoice_core::dictionary::{Dictionary, Entry};
 use buttervoice_core::hotkey::HotkeyKey;
 use buttervoice_core::key_dictation::{
-    AfterCapture, AfterTranscription, CaptureCommand, DictationStatus, FinishedDictation,
+    AfterCapture, AfterTranscription, CaptureCommand, Cleaned, DictationStatus, FinishedDictation,
     KeyDictations, Purpose,
 };
 use buttervoice_core::language::Language;
@@ -54,7 +54,7 @@ fn finished(after: Option<AfterCapture>) -> FinishedDictation {
 
 fn finished_without_typing(after: Option<AfterTranscription>) -> FinishedDictation {
     match after {
-        Some(AfterTranscription::Finished(dictation)) => dictation,
+        Some(AfterTranscription::Finished(dictation)) => *dictation,
         other => panic!("expected a finished dictation, got {other:?}"),
     }
 }
@@ -893,10 +893,11 @@ fn a_typed_dictation_keeps_what_was_heard_before_its_thinking_sounds_were_taken_
         .expect("typing the text should finish the dictation");
 
     assert_eq!(
-        finished.dropped_fillers,
-        Some(DroppedFillers {
+        finished.cleaned,
+        Some(Cleaned {
             heard: "Um, hello, uh, there.".to_string(),
-            count: 2
+            fillers_dropped: 2,
+            words_respelled: 0,
         })
     );
 }
@@ -910,7 +911,7 @@ fn a_dictation_with_no_thinking_sounds_has_nothing_dropped() {
         .typing_finished(Ok(()), at_micros(2_400_000))
         .expect("typing the text should finish the dictation");
 
-    assert_eq!(finished.dropped_fillers, None);
+    assert_eq!(finished.cleaned, None);
 }
 
 #[test]
@@ -927,5 +928,80 @@ fn a_grok_transcript_is_typed_as_grok_sent_it_because_grok_drops_its_own_thinkin
             at_micros(2_392_500),
         ),
         to_type("Um, hello there.")
+    );
+}
+
+fn pnpm_saved() -> Dictionary {
+    Dictionary::new(vec![Entry {
+        term: "pnpm".to_string(),
+        heard_as: vec!["p n p m".to_string()],
+    }])
+}
+
+#[test]
+fn saved_words_are_written_as_saved_whichever_provider_heard_them() {
+    for (provider, backend) in [
+        (Provider::Local, "parakeet-ultra"),
+        (Provider::Grok, "grok"),
+    ] {
+        let mut dictations = held_and_released();
+        dictations.set_dictionary(pnpm_saved());
+        dictations.capture_stopped(Some(speech()), at_micros(1_980_000));
+
+        assert_eq!(
+            dictations.transcription_finished(
+                provider,
+                backend,
+                Language::English,
+                heard("Run p n p m install."),
+                at_micros(2_392_500),
+            ),
+            to_type("Run pnpm install."),
+            "{provider:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dictation_respelled_by_the_dictionary_keeps_what_was_heard() {
+    let mut dictations = held_and_released();
+    dictations.set_dictionary(pnpm_saved());
+    transcribed_from(&mut dictations, "Um, PNPM install.");
+
+    let finished = dictations
+        .typing_finished(Ok(()), at_micros(2_400_000))
+        .expect("typing the text should finish the dictation");
+
+    assert_eq!(
+        finished.transcription,
+        Transcription::Succeeded(Transcript {
+            text: "pnpm install.".to_string()
+        })
+    );
+    assert_eq!(
+        finished.cleaned,
+        Some(Cleaned {
+            heard: "Um, PNPM install.".to_string(),
+            fillers_dropped: 1,
+            words_respelled: 1,
+        })
+    );
+}
+
+#[test]
+fn a_sample_take_is_never_respelled() {
+    let mut dictations = KeyDictations::new(HotkeyKey::RightOption, Mode::PushToTalk);
+    dictations.set_dictionary(pnpm_saved());
+    dictations.set_purpose(Purpose::SampleTake);
+    dictations.flags_changed(RIGHT_OPTION_DOWN, at_micros(1_000_000));
+    dictations.flags_changed(NO_MODIFIERS, at_micros(1_956_365));
+
+    let finished = finished_without_typing(transcribed_from(&mut dictations, "Run PNPM."));
+
+    assert_eq!(
+        finished.transcription,
+        Transcription::Succeeded(Transcript {
+            text: "Run PNPM.".to_string()
+        })
     );
 }

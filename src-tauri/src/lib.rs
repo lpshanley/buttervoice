@@ -137,7 +137,7 @@ fn listen_for_the_dictation_key(
                                 let typed = typing::type_text(&text);
                                 lock(&dictations).typing_finished(typed, key_tap::now())
                             }
-                            Some(AfterTranscription::Finished(finished)) => Some(finished),
+                            Some(AfterTranscription::Finished(finished)) => Some(*finished),
                             None => None,
                         }
                     }

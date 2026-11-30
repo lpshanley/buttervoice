@@ -1,6 +1,5 @@
 use buttervoice_core::DictationId;
-use buttervoice_core::fillers::DroppedFillers;
-use buttervoice_core::key_dictation::FinishedDictation;
+use buttervoice_core::key_dictation::{Cleaned, FinishedDictation};
 use buttervoice_core::language::Language;
 use buttervoice_core::recording::StopReason;
 use buttervoice_core::timeline::Timeline;
@@ -18,7 +17,7 @@ fn finished(transcription: Transcription, typing: Typing) -> FinishedDictation {
         backend: Some("parakeet-ultra"),
         language: Some(Language::BrazilianPortuguese),
         transcription,
-        dropped_fillers: None,
+        cleaned: None,
         typing,
     }
 }
@@ -84,9 +83,10 @@ fn a_dictation_that_was_not_heard_is_not_kept() {
 #[test]
 fn a_dictation_that_lost_thinking_sounds_is_kept_with_what_was_heard() {
     let dictation = FinishedDictation {
-        dropped_fillers: Some(DroppedFillers {
+        cleaned: Some(Cleaned {
             heard: "Hã, bom dia".to_string(),
-            count: 1,
+            fillers_dropped: 1,
+            words_respelled: 0,
         }),
         ..finished(heard("Bom dia"), Typing::Typed)
     };

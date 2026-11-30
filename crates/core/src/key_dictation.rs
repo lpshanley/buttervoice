@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use crate::DictationId;
 use crate::capture::{AudioStats, Captured, CapturedAudio, InputKind};
-use crate::fillers::{DroppedFillers, without_fillers};
+use crate::dictionary::{Dictionary, spelled};
+use crate::fillers::without_fillers;
 use crate::hotkey::{HotkeyDecoder, HotkeyKey, KeyEdge};
 use crate::language::Language;
 use crate::recording::{Decision, Mode, RecordingControl, StopReason};
@@ -55,10 +56,20 @@ pub enum AfterCapture {
     Finished(FinishedDictation),
 }
 
+/// What was heard before the transcript was cleaned up, kept so a word
+/// changed by mistake can be traced to what changed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cleaned {
+    pub heard: String,
+    pub fillers_dropped: usize,
+    pub words_respelled: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum AfterTranscription {
     Type(String),
-    Finished(FinishedDictation),
+    /// Boxed: a finished dictation is far bigger than the text to type.
+    Finished(Box<FinishedDictation>),
 }
 
 /// `audio` is `None` when the microphone could not be started.
@@ -74,7 +85,7 @@ pub struct FinishedDictation {
     pub language: Option<Language>,
     pub transcription: Transcription,
     /// `None` when no thinking sounds were taken out of the transcript.
-    pub dropped_fillers: Option<DroppedFillers>,
+    pub cleaned: Option<Cleaned>,
     pub typing: Typing,
 }
 
@@ -87,7 +98,7 @@ struct Stopped {
     provider: Option<Provider>,
     backend: Option<&'static str>,
     language: Option<Language>,
-    dropped_fillers: Option<DroppedFillers>,
+    cleaned: Option<Cleaned>,
 }
 
 #[derive(Debug)]
@@ -118,6 +129,7 @@ pub struct KeyDictations {
     purpose_from_now: Purpose,
     last_dictation_text: Option<String>,
     drops_fillers: bool,
+    dictionary: Dictionary,
 }
 
 impl KeyDictations {
@@ -131,6 +143,7 @@ impl KeyDictations {
             purpose_from_now: Purpose::Dictation(Provider::Local),
             last_dictation_text: None,
             drops_fillers: true,
+            dictionary: Dictionary::default(),
         }
     }
 
@@ -161,6 +174,11 @@ impl KeyDictations {
     /// transcribes.
     pub fn set_drops_fillers(&mut self, on: bool) {
         self.drops_fillers = on;
+    }
+
+    /// The words to write the way the person saved them.
+    pub fn set_dictionary(&mut self, dictionary: Dictionary) {
+        self.dictionary = dictionary;
     }
 
     /// The text of the last dictation, typed or not, held only in memory.
@@ -284,43 +302,53 @@ impl KeyDictations {
         stopped.language = Some(language);
         let transcript = match outcome {
             Ok(transcript) if stopped.purpose == Purpose::SampleTake => {
-                return Some(AfterTranscription::Finished(self.finish(
+                return Some(AfterTranscription::Finished(Box::new(self.finish(
                     stopped,
                     Some(stats),
                     Transcription::Succeeded(transcript),
                     Typing::NotAttempted,
-                )));
+                ))));
             }
             Ok(mut transcript) => {
+                let heard = transcript.text.clone();
+                let mut fillers_dropped = 0;
                 // Grok drops them itself when asked to, so only local
                 // transcripts go through the filter.
                 if self.drops_fillers && provider == Provider::Local {
-                    let cleaned = without_fillers(&transcript.text, language);
-                    if cleaned.dropped > 0 {
-                        stopped.dropped_fillers = Some(DroppedFillers {
-                            heard: std::mem::replace(&mut transcript.text, cleaned.text),
-                            count: cleaned.dropped,
-                        });
-                    }
+                    let without = without_fillers(&transcript.text, language);
+                    fillers_dropped = without.dropped;
+                    transcript.text = without.text;
+                }
+                // After the fillers, so a dropped "Um" cannot hand its
+                // capital to a word saved in lower case.
+                let respelled = spelled(&transcript.text, &self.dictionary);
+                let words_respelled = respelled.changes.len();
+                transcript.text = respelled.text;
+                if fillers_dropped > 0 || words_respelled > 0 {
+                    stopped.cleaned = Some(Cleaned {
+                        heard,
+                        fillers_dropped,
+                        words_respelled,
+                    });
                 }
                 transcript
             }
             Err(failure) => {
-                return Some(AfterTranscription::Finished(self.finish(
+                return Some(AfterTranscription::Finished(Box::new(self.finish(
                     stopped,
                     Some(stats),
                     Transcription::Failed(failure),
                     Typing::NotAttempted,
-                )));
+                ))));
             }
         };
         if transcript.text.is_empty() {
-            return Some(AfterTranscription::Finished(self.finish(
+            return Some(AfterTranscription::Finished(Box::new(self.finish(
                 stopped,
                 Some(stats),
                 Transcription::Succeeded(transcript),
                 Typing::NotAttempted,
-            )));
+            ))));
         }
         let text = transcript.text.clone();
         self.last_dictation_text = Some(text.clone());
@@ -411,7 +439,7 @@ impl KeyDictations {
             backend: stopped.backend,
             language: stopped.language,
             transcription,
-            dropped_fillers: stopped.dropped_fillers,
+            cleaned: stopped.cleaned,
             typing,
         }
     }
@@ -476,7 +504,7 @@ impl KeyDictations {
                     provider: None,
                     backend: None,
                     language: None,
-                    dropped_fillers: None,
+                    cleaned: None,
                 });
                 Some(CaptureCommand::Stop)
             }

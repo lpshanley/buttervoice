@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use buttervoice_core::DictationId;
 use buttervoice_core::capture::{AudioFormat, AudioStats, InputKind};
-use buttervoice_core::fillers::DroppedFillers;
-use buttervoice_core::key_dictation::FinishedDictation;
+use buttervoice_core::key_dictation::{Cleaned, FinishedDictation};
 use buttervoice_core::language::Language;
 use buttervoice_core::recording::StopReason;
 use buttervoice_core::timeline::{Mark, Summary, Timeline, Timestamp};
@@ -46,7 +45,7 @@ fn uneventful(summary: Summary) -> FinishedDictation {
         backend: None,
         language: None,
         transcription: Transcription::NotAttempted,
-        dropped_fillers: None,
+        cleaned: None,
         typing: Typing::NotAttempted,
     }
 }
@@ -287,13 +286,29 @@ fn the_start_of_a_dictation_is_logged_with_its_id() {
 #[test]
 fn the_line_counts_the_thinking_sounds_taken_out_but_never_says_them() {
     let lines = lines_logged(&FinishedDictation {
-        dropped_fillers: Some(DroppedFillers {
+        cleaned: Some(Cleaned {
             heard: "Um, hello, uh, there.".to_string(),
-            count: 2,
+            fillers_dropped: 2,
+            words_respelled: 0,
         }),
         ..uneventful(Timeline::new(DictationId(19)).summary())
     });
 
     assert_eq!(lines[0]["fillers_dropped"], 2);
     assert!(!lines[0].to_string().contains("hello"));
+}
+
+#[test]
+fn the_line_counts_the_words_the_dictionary_respelled_but_never_says_them() {
+    let lines = lines_logged(&FinishedDictation {
+        cleaned: Some(Cleaned {
+            heard: "Run PNPM install.".to_string(),
+            fillers_dropped: 0,
+            words_respelled: 1,
+        }),
+        ..uneventful(Timeline::new(DictationId(20)).summary())
+    });
+
+    assert_eq!(lines[0]["words_respelled"], 1);
+    assert!(!lines[0].to_string().to_lowercase().contains("pnpm"));
 }
