@@ -240,9 +240,10 @@ fn run() -> Result<(), String> {
                             &audio.boosted_for_transcription(),
                             Language::English,
                             FillerWords::Dropped,
+                            &[],
                         )
                     } else {
-                        transcriber.transcribe(audio, Language::English, FillerWords::Dropped)
+                        transcriber.transcribe(audio, Language::English, FillerWords::Dropped, &[])
                     }
                 })?;
             }

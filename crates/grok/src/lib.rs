@@ -10,6 +10,9 @@ pub const DEFAULT_BASE_URL: &str = "https://api.x.ai/v1";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The service's limits on the words it is told to listen for.
+const MOST_KEYTERMS: usize = 100;
+const LONGEST_KEYTERM: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
 #[error("the HTTP client could not be set up")]
@@ -76,6 +79,7 @@ impl GrokTranscriber {
         audio: &CapturedAudio,
         language: Language,
         filler_words: FillerWords,
+        keyterms: &[String],
     ) -> Result<Transcript, TranscriptionFailure> {
         let file = multipart::Part::bytes(audio.to_wav())
             .file_name("dictation.wav")
@@ -88,6 +92,13 @@ impl GrokTranscriber {
         // Left out, the service drops them itself.
         if filler_words == FillerWords::Kept {
             form = form.text("filler_words", "true");
+        }
+        for keyterm in keyterms
+            .iter()
+            .filter(|keyterm| keyterm.chars().count() <= LONGEST_KEYTERM)
+            .take(MOST_KEYTERMS)
+        {
+            form = form.text("keyterm", keyterm.clone());
         }
         if let Some(threshold) = self.vad_threshold {
             form = form.text("vad_threshold", threshold.to_string());

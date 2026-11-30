@@ -8,6 +8,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use buttervoice_core::api_key::{self, KeySource};
 use buttervoice_core::backend::{Backend, CATALOG, Place, best_local_fit, local_backend_for};
 use buttervoice_core::capture::CapturedAudio;
+use buttervoice_core::dictionary::Dictionary;
 use buttervoice_core::key_dictation::Purpose;
 use buttervoice_core::language::Language;
 use buttervoice_core::transcription::{Provider, Transcript, TranscriptionFailure};
@@ -151,21 +152,29 @@ impl Transcribers {
                 });
                 (Provider::Local, backend.id, outcome)
             }
-            // The cloud service hears quiet speech worse; the local engine
-            // does not care.
-            Ready::Grok(grok, _) => (
-                Provider::Grok,
-                GROK,
-                grok.transcribe(
-                    &audio.boosted_for_transcription(),
-                    language,
-                    if self.preferences.get().drop_filler_words {
-                        FillerWords::Dropped
-                    } else {
-                        FillerWords::Kept
-                    },
-                ),
-            ),
+            Ready::Grok(grok, _) => {
+                let chosen = self.preferences.get();
+                let filler_words = if chosen.drop_filler_words {
+                    FillerWords::Dropped
+                } else {
+                    FillerWords::Kept
+                };
+                // Only the spellings: a heard-as spelling is a mistake, and
+                // the service should not be told to listen for it.
+                let keyterms: Vec<String> = Dictionary::new(chosen.dictionary)
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.term.clone())
+                    .collect();
+                // The cloud service hears quiet speech worse; the local
+                // engine does not care.
+                let audio = audio.boosted_for_transcription();
+                (
+                    Provider::Grok,
+                    GROK,
+                    grok.transcribe(&audio, language, filler_words, &keyterms),
+                )
+            }
             Ready::NoLocalModel => (
                 Provider::Local,
                 "none",

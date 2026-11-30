@@ -32,6 +32,7 @@ fn returns_the_text_the_service_heard() {
         &a_little_audio(),
         Language::English,
         FillerWords::Dropped,
+        &[],
     );
 
     assert_eq!(
@@ -50,6 +51,7 @@ fn uploads_the_audio_as_a_wav_file_with_the_api_key() {
         &a_little_audio(),
         Language::English,
         FillerWords::Dropped,
+        &[],
     );
 
     let request = server.received();
@@ -68,6 +70,7 @@ fn sends_the_file_last_because_the_service_may_ignore_fields_after_it() {
         &a_little_audio(),
         Language::English,
         FillerWords::Dropped,
+        &[],
     );
 
     let body = server.received().body_text();
@@ -96,6 +99,7 @@ fn says_why_the_service_refused() {
             &a_little_audio(),
             Language::English,
             FillerWords::Dropped,
+            &[],
         );
 
         assert_eq!(outcome, Err(expected), "for status {status}");
@@ -110,6 +114,7 @@ fn a_reply_that_is_not_a_transcript_counts_as_the_service_being_unavailable() {
         &a_little_audio(),
         Language::English,
         FillerWords::Dropped,
+        &[],
     );
 
     assert_eq!(outcome, Err(TranscriptionFailure::Unavailable));
@@ -121,6 +126,7 @@ fn a_service_that_cannot_be_reached_is_reported_as_unreachable() {
         &a_little_audio(),
         Language::English,
         FillerWords::Dropped,
+        &[],
     );
 
     assert_eq!(outcome, Err(TranscriptionFailure::Unreachable));
@@ -135,13 +141,19 @@ fn asks_for_a_voice_gate_threshold_only_when_one_is_set() {
         &a_little_audio(),
         Language::English,
         FillerWords::Dropped,
+        &[],
     );
     assert!(!server.received().body_text().contains("vad_threshold"));
 
     let server = TestServer::responding(200, reply);
     let _ = transcriber(&server.base_url)
         .with_vad_threshold(0.1)
-        .transcribe(&a_little_audio(), Language::English, FillerWords::Dropped);
+        .transcribe(
+            &a_little_audio(),
+            Language::English,
+            FillerWords::Dropped,
+            &[],
+        );
     let body = server.received().body_text();
     let threshold = body
         .find("name=\"vad_threshold\"\r\n\r\n0.1\r\n")
@@ -161,6 +173,7 @@ fn tells_the_service_which_language_to_expect() {
             &a_little_audio(),
             language,
             FillerWords::Dropped,
+            &[],
         );
 
         let body = server.received().body_text();
@@ -179,10 +192,63 @@ fn asks_the_service_to_keep_thinking_sounds_only_when_they_are_to_be_kept() {
             &a_little_audio(),
             Language::English,
             filler_words,
+            &[],
         );
         server.received().body_text()
     };
 
     assert!(sent(FillerWords::Kept).contains("name=\"filler_words\"\r\n\r\ntrue"));
     assert!(!sent(FillerWords::Dropped).contains("name=\"filler_words\""));
+}
+
+fn sent_with_keyterms(keyterms: &[String]) -> String {
+    let server = TestServer::responding(200, r#"{"text":"","language":"en","duration":0.0}"#);
+    let _ = transcriber(&server.base_url).transcribe(
+        &a_little_audio(),
+        Language::English,
+        FillerWords::Dropped,
+        keyterms,
+    );
+    server.received().body_text()
+}
+
+fn keyterms_in(body: &str) -> Vec<String> {
+    body.split(r#"name="keyterm""#)
+        .skip(1)
+        .map(|part| {
+            part.trim_start_matches("\r\n")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn sends_each_saved_word_as_a_keyterm_before_the_file() {
+    let body = sent_with_keyterms(&["Shippo".to_string(), "pnpm".to_string()]);
+
+    assert_eq!(keyterms_in(&body), ["Shippo", "pnpm"]);
+    let last_keyterm = body.rfind(r#"name="keyterm""#).unwrap();
+    assert!(body.find(r#"name="file""#).unwrap() > last_keyterm);
+}
+
+#[test]
+fn sends_no_more_keyterms_than_the_service_takes() {
+    let many: Vec<String> = (1..=120).map(|number| format!("term{number}")).collect();
+    let too_long = "a".repeat(51);
+    let mut saved = vec![too_long];
+    saved.extend(many);
+
+    let sent = keyterms_in(&sent_with_keyterms(&saved));
+
+    assert_eq!(sent.len(), 100);
+    assert_eq!(sent[0], "term1");
+    assert_eq!(sent[99], "term100");
+}
+
+#[test]
+fn sends_no_keyterm_when_nothing_is_saved() {
+    assert!(!sent_with_keyterms(&[]).contains(r#"name="keyterm""#));
 }
