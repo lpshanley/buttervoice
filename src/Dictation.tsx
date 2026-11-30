@@ -32,6 +32,8 @@ type LocalModel = {
 
 type Microphone = { id: string; name: string; built_in: boolean };
 
+type SavedWord = { term: string; heard_as: string[] };
+
 type MicrophoneSetup = { choice: string; connected: Microphone[] };
 
 const DEVICE = "device:";
@@ -102,6 +104,47 @@ function Dictation() {
     setDropFillers(await invoke<boolean>("filler_words_setup"));
   }
 
+  const [words, setWords] = createSignal<SavedWord[]>([]);
+  const [newTerm, setNewTerm] = createSignal("");
+  const [refusedHeardAs, setRefusedHeardAs] = createSignal("");
+
+  async function saveWords(next: SavedWord[]) {
+    await attempt("choose_dictionary", { words: next });
+    setWords(await invoke<SavedWord[]>("dictionary_setup"));
+  }
+
+  const alreadySaved = (term: string) =>
+    words().some((word) => word.term.toLowerCase() === term.trim().toLowerCase());
+
+  async function addWord() {
+    // Read before awaiting: the input is cleared once it is saved.
+    const term = newTerm().trim();
+    await saveWords([...words(), { term, heard_as: [] }]);
+    setNewTerm("");
+  }
+
+  async function addHeardAs(word: SavedWord, heard: string) {
+    const spelling = heard.trim();
+    if (!spelling || word.heard_as.includes(spelling)) return;
+    await saveWords(
+      words().map((kept) =>
+        kept === word ? { ...kept, heard_as: [...kept.heard_as, spelling] } : kept,
+      ),
+    );
+    // The app leaves out a spelling short enough to turn up inside ordinary
+    // speech, so say so rather than let it vanish.
+    const saved = words().find((kept) => kept.term === word.term);
+    setRefusedHeardAs(saved && !saved.heard_as.includes(spelling) ? spelling : "");
+  }
+
+  async function removeHeardAs(word: SavedWord, heard: string) {
+    await saveWords(
+      words().map((kept) =>
+        kept === word ? { ...kept, heard_as: kept.heard_as.filter((h) => h !== heard) } : kept,
+      ),
+    );
+  }
+
   async function pickHotkey(key: Hotkey) {
     try {
       await chooseHotkey(key);
@@ -143,6 +186,7 @@ function Dictation() {
   onSettled(() => {
     void refreshMicrophones();
     void invoke<boolean>("filler_words_setup").then(setDropFillers);
+    void invoke<SavedWord[]>("dictionary_setup").then(setWords);
     // A headset may have been connected while the window was away.
     const watching = getCurrentWindow().onFocusChanged((event) => {
       if (event.payload) void refreshMicrophones();
@@ -365,6 +409,94 @@ function Dictation() {
         <span>{t("fillers.drop")}</span>
       </label>
       <p class="status">{t("fillers.what")}</p>
+      <h2>{t("dictionary.heading")}</h2>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void addWord();
+        }}
+      >
+        <div class="row">
+          <input
+            type="text"
+            aria-label={t("dictionary.word")}
+            placeholder={t("dictionary.word")}
+            autocomplete="off"
+            spellcheck="false"
+            value={newTerm()}
+            onInput={(event) => setNewTerm(event.currentTarget.value)}
+          />
+          <button type="submit" disabled={!newTerm().trim() || alreadySaved(newTerm())}>
+            {t("dictionary.add")}
+          </button>
+        </div>
+      </form>
+      <Show when={words().length > 0}>
+        <ul class="dictionary">
+          <For each={words()}>
+            {(word) => (
+              <li>
+                <div class="word">
+                  <strong>{word.term}</strong>
+                  <button
+                    type="button"
+                    class="quiet"
+                    aria-label={`${t("dictionary.remove")} ${word.term}`}
+                    onClick={() =>
+                      void saveWords(words().filter((kept) => kept.term !== word.term))
+                    }
+                  >
+                    {t("dictionary.remove")}
+                  </button>
+                </div>
+                <div class="heard-as">
+                  <For each={word.heard_as}>
+                    {(heard) => (
+                      <span class="tag">
+                        {heard}
+                        <button
+                          type="button"
+                          aria-label={t("dictionary.remove_heard_as", { heard, term: word.term })}
+                          onClick={() => void removeHeardAs(word, heard)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </For>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const input = event.currentTarget.elements.namedItem(
+                        "heard",
+                      ) as HTMLInputElement;
+                      void addHeardAs(word, input.value);
+                      input.value = "";
+                    }}
+                  >
+                    <input
+                      type="text"
+                      name="heard"
+                      aria-label={t("dictionary.add_heard_as", { term: word.term })}
+                      placeholder={t("dictionary.heard_as")}
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </form>
+                </div>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={refusedHeardAs()}>
+        <p class="problem" role="alert">
+          {t("dictionary.too_short", { heard: refusedHeardAs() })}
+        </p>
+      </Show>
+      <p class="status">
+        {setup().provider === "grok" ? t("dictionary.what_grok") : t("dictionary.what")}
+      </p>
     </div>
   );
 }

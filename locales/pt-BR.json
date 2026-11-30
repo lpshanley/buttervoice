@@ -162,5 +162,15 @@
   "hotkey.side.right": "Direita",
   "fillers.heading": "Texto",
   "fillers.drop": "Remover sons de hesitação",
-  "fillers.what": "Tira “hã”, “hum” e “hmm”. Palavras como “tipo” e “né” ficam."
+  "fillers.what": "Tira “hã”, “hum” e “hmm”. Palavras como “tipo” e “né” ficam.",
+  "dictionary.heading": "Dicionário",
+  "dictionary.word": "Palavra ou frase",
+  "dictionary.heard_as": "Adicionar como é ouvida",
+  "dictionary.add_heard_as": "Adicionar como {{ term }} é ouvida",
+  "dictionary.remove_heard_as": "Remover {{ heard }} de {{ term }}",
+  "dictionary.too_short": "“{{ heard }}” é curto demais para reconhecer com segurança. Tente soletrar, como “a p”.",
+  "dictionary.what": "Cada palavra é digitada exatamente como salva, em qualquer idioma. Adicione como ela é ouvida para cada forma em que sai errada, como “ship oh” para Shippo. Uma palavra ouvida com outra caixa ou separada, como “P N P M”, não precisa de nenhuma.",
+  "dictionary.what_grok": "Cada palavra é digitada exatamente como salva, em qualquer idioma. As primeiras 100 palavras também são enviadas à xAI para ajudá-la a ouvi-las.",
+  "dictionary.add": "Adicionar",
+  "dictionary.remove": "Remover"
 }

@@ -97,7 +97,7 @@
 }
 
 /* Groups: warm sand, 8 pt corners, hairlines inset 12 pt. */
-.settings :is(.providers, .permissions, .steps) {
+.settings :is(.providers, .permissions, .steps, .dictionary) {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -105,7 +105,7 @@
   background: var(--group);
 }
 
-.settings :is(.providers label, .permissions li, .steps li) {
+.settings :is(.providers label, .permissions li, .steps li, .dictionary li) {
   position: relative;
   display: flex;
   gap: 10px;
@@ -118,13 +118,13 @@
   align-items: flex-start;
 }
 
-.settings :is(.permissions, .steps) li {
+.settings :is(.permissions, .steps, .dictionary) li {
   align-items: center;
   justify-content: space-between;
   min-height: 30px;
 }
 
-.settings :is(.providers label + label, .permissions li + li, .steps li + li)::before {
+.settings :is(.providers label + label, .permissions li + li, .steps li + li, .dictionary li + li)::before {
   content: "";
   position: absolute;
   top: 0;
@@ -133,7 +133,7 @@
   border-top: 1px solid var(--divider);
 }
 
-.settings .providers strong {
+.settings :is(.providers, .dictionary) strong {
   font-weight: 500;
 }
 
@@ -777,4 +777,58 @@
 
 .settings label.speed input::-webkit-inner-spin-button {
   appearance: none;
+}
+
+.settings .dictionary {
+  margin-top: 10px;
+}
+
+/* A word on its own line, with the ways it is misheard listed beneath. */
+.settings .dictionary li {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.settings .dictionary .word {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings .dictionary .heard-as {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings .dictionary .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--control-line);
+  font-size: 12px;
+}
+
+.settings .dictionary .tag button {
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.settings .dictionary .heard-as form {
+  flex: 1;
+  min-width: 160px;
+}
+
+.settings .dictionary .heard-as input {
+  padding: 3px 8px;
+  font-size: 12px;
 }

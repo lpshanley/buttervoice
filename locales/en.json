@@ -162,5 +162,15 @@
   "hotkey.side.right": "Right",
   "fillers.heading": "Text",
   "fillers.drop": "Drop filler words",
-  "fillers.what": "Leaves out “um”, “uh” and “hmm”. Words such as “like” stay."
+  "fillers.what": "Leaves out “um”, “uh” and “hmm”. Words such as “like” stay.",
+  "dictionary.heading": "Dictionary",
+  "dictionary.word": "Word or phrase",
+  "dictionary.heard_as": "Add a heard-as spelling",
+  "dictionary.add_heard_as": "Add a heard-as spelling for {{ term }}",
+  "dictionary.remove_heard_as": "Remove {{ heard }} from {{ term }}",
+  "dictionary.too_short": "“{{ heard }}” is too short to match safely. Try spelling it out, like “a p”.",
+  "dictionary.what": "Each word is typed exactly as saved, in either language. Add a heard-as spelling for each way it comes out wrong, such as “ship oh” for Shippo. A word heard in another case or split up, like “P N P M”, needs none.",
+  "dictionary.what_grok": "Each word is typed exactly as saved, in either language. The first 100 words are also sent to xAI to help it hear them.",
+  "dictionary.add": "Add",
+  "dictionary.remove": "Remove"
 }
